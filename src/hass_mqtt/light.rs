@@ -30,10 +30,6 @@ pub struct LightConfig {
     pub min_kelvin: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_kelvin: Option<u32>,
-    /// When true, the JSON light's color_temp value is in kelvin rather than mireds.
-    /// Govee reports and accepts color temperature in kelvin.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub color_temp_kelvin: Option<bool>,
     /// Segment lights are disabled by default; omitted for the primary light.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled_by_default: Option<bool>,
@@ -102,9 +98,8 @@ impl EntityInstance for DeviceLight {
                             "state": "ON",
                             "color_mode": "color_temp",
                             "brightness": device_state.brightness,
-                            // MQTT JSON light expects the property name color_temp.
-                            // The discovery flag above tells HA this value is kelvin.
-                            "color_temp": device_state.kelvin,
+                            // MQTT JSON light uses mireds by default; convert Govee's kelvin.
+                            "color_temp": 1_000_000 / device_state.kelvin,
                         })
                     };
                     // HA's MQTT JSON light schema wants effect to be a string
@@ -176,10 +171,6 @@ impl DeviceLight {
         } else {
             (None, None)
         };
-        let color_temp_kelvin = (segment.is_none()
-            && supported_color_modes.iter().any(|mode| mode == "color_temp"))
-            .then_some(true);
-
         let brightness = segment.is_some()
             || quirk
                 .as_ref()
@@ -228,7 +219,6 @@ impl DeviceLight {
                 payload_available: "online".to_string(),
                 max_kelvin,
                 min_kelvin,
-                color_temp_kelvin,
                 enabled_by_default: segment.map(|_| false),
                 optimistic: segment.is_some(),
                 icon,
