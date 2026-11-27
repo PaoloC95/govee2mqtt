@@ -14,38 +14,29 @@ pub struct LightConfig {
     #[serde(flatten)]
     pub base: EntityConfig,
     pub schema: String,
-
     pub command_topic: String,
-    /// The docs say that this is optional, but hass errors out if
-    /// it is not passed
+    /// The docs say that this is optional, but hass errors out if it is not passed.
     pub state_topic: String,
     pub optimistic: bool,
     pub supported_color_modes: Vec<String>,
-    /// Flag that defines if the light supports brightness.
     pub brightness: bool,
-    /// Defines the maximum brightness value (i.e., 100%) of the MQTT device.
     pub brightness_scale: u32,
-
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-
-    /// Flag that defines if the light supports effects.
     pub effect: bool,
-    /// The list of effects the light supports.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub effect_list: Vec<String>,
-
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_kelvin: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_kelvin: Option<u32>,
-
-    /// Segment lights are disabled by default: a device can have dozens, and
-    /// most users only want the whole-device light. Omitted (HA enables) for
-    /// the primary light.
+    /// When true, the JSON light's color_temp value is in kelvin rather than mireds.
+    /// Govee reports and accepts color temperature in kelvin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_temp_kelvin: Option<bool>,
+    /// Segment lights are disabled by default; omitted for the primary light.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled_by_default: Option<bool>,
-
     pub payload_available: String,
 }
 
@@ -81,10 +72,8 @@ impl EntityInstance for DeviceLight {
                 log::trace!("LightConfig::notify_state: state is {device_state:?}");
 
                 let is_on = device_state.light_on.unwrap_or(false);
-
                 let has_rgb = self.light.supported_color_modes.iter().any(|m| m == "rgb");
-                let has_color_temp = self
-                    .light
+                let has_color_temp = self.light
                     .supported_color_modes
                     .iter()
                     .any(|m| m == "color_temp");
@@ -113,7 +102,9 @@ impl EntityInstance for DeviceLight {
                             "state": "ON",
                             "color_mode": "color_temp",
                             "brightness": device_state.brightness,
-                            "color_temp_kelvin": device_state.kelvin,
+                            // MQTT JSON light expects the property name color_temp.
+                            // The discovery flag above tells HA this value is kelvin.
+                            "color_temp": device_state.kelvin,
                         })
                     };
                     // HA's MQTT JSON light schema wants effect to be a string
@@ -133,9 +124,8 @@ impl EntityInstance for DeviceLight {
                     .await
             }
             None => {
-                // TODO: mark as unavailable or something? Don't
-                // want to prevent attempting to control it though,
-                // as that could cause it to wake up.
+                // TODO: mark as unavailable or something? Don't want to prevent
+                // attempting to control it though, as that could wake it up.
                 client
                     .publish_obj(&self.light.state_topic, &json!({"state":"OFF"}))
                     .await
@@ -186,6 +176,9 @@ impl DeviceLight {
         } else {
             (None, None)
         };
+        let color_temp_kelvin = (segment.is_none()
+            && supported_color_modes.iter().any(|mode| mode == "color_temp"))
+            .then_some(true);
 
         let brightness = segment.is_some()
             || quirk
@@ -235,6 +228,7 @@ impl DeviceLight {
                 payload_available: "online".to_string(),
                 max_kelvin,
                 min_kelvin,
+                color_temp_kelvin,
                 enabled_by_default: segment.map(|_| false),
                 optimistic: segment.is_some(),
                 icon,
